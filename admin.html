@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard</title>
+    <style>
+        :root {
+            --bg-dark: #1e1e1e;
+            --bg-light: #2d2d2d;
+            --bg-panel: #252526;
+            --border-color: #404040;
+            --text-primary: #f0f0f0;
+            --text-secondary: #a0a0a0;
+            --accent-blue: #0a84ff;
+            --accent-red: #ff453a;
+            --accent-yellow: #ffcc00;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-dark);
+            color: var(--text-primary);
+            margin: 0;
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+        button {
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            padding: 8px 12px;
+            font-weight: 500;
+        }
+        .btn-primary {
+            background-color: var(--accent-blue);
+            color: white;
+        }
+        .btn-danger {
+            background-color: var(--accent-red);
+            color: white;
+        }
+        .btn-warning {
+            background-color: var(--accent-yellow);
+            color: black;
+        }
+
+        /* --- LOGIN --- */
+        #login-container {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        #login-form {
+            background: var(--bg-light);
+            padding: 2rem;
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            width: 300px;
+        }
+        #login-form h1 {
+            text-align: center;
+            margin-top: 0;
+        }
+        #login-form div {
+            margin-bottom: 1rem;
+        }
+        #login-form label {
+            display: block;
+            margin-bottom: 0.5rem;
+            color: var(--text-secondary);
+        }
+        #login-form input {
+            width: 100%;
+            padding: 0.75rem;
+            background: var(--bg-dark);
+            border: 1px solid var(--border-color);
+            border-radius: 5px;
+            color: var(--text-primary);
+            box-sizing: border-box;
+        }
+        #login-error {
+            color: var(--accent-red);
+            text-align: center;
+            margin-top: 1rem;
+            display: none;
+        }
+
+        /* --- DASHBOARD --- */
+        #admin-dashboard {
+            display: none; /* Hidden by default */
+            width: 100%;
+            flex-direction: column;
+        }
+        header {
+            background: var(--bg-light);
+            padding: 1rem;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
+        }
+        .dashboard-container {
+            display: flex;
+            flex-grow: 1;
+            overflow: hidden;
+        }
+        .panel {
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .panel h2 {
+            margin: 0;
+            padding: 1rem;
+            background: var(--bg-light);
+            border-bottom: 1px solid var(--border-color);
+            font-size: 1.2rem;
+        }
+        .panel-content {
+            overflow-y: auto;
+            flex-grow: 1;
+        }
+        #users-panel { flex-basis: 30%; }
+        #convos-panel { flex-basis: 30%; }
+        #messages-panel { flex-basis: 40%; }
+        
+        .list-item {
+            padding: 1rem;
+            border-bottom: 1px solid var(--border-color);
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .list-item:hover {
+            background-color: var(--bg-light);
+        }
+        .list-item.active {
+            background-color: var(--accent-blue);
+            color: white;
+        }
+        .list-item small {
+            color: var(--text-secondary);
+            display: block;
+            margin-top: 4px;
+        }
+        .list-item.active small {
+            color: #eee;
+        }
+        
+        .user-item .actions {
+            margin-top: 10px;
+            display: flex;
+            gap: 10px;
+        }
+        
+        .message {
+            padding: 1rem;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .message.user {
+            background-color: #2a3a50;
+        }
+        .message .role {
+            font-weight: bold;
+            color: var(--accent-yellow);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+        }
+        .message.user .role {
+            color: var(--accent-blue);
+        }
+        .message pre {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            background: var(--bg-dark);
+            padding: 0.5rem;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="login-container">
+        <form id="login-form">
+            <h1>Admin Login</h1>
+            <div>
+                <label for="username">Username</label>
+                <input type="text" id="username" value="admin">
+            </div>
+            <div>
+                <label for="password">Password</label>
+                <input type="password" id="password" placeholder="*********">
+            </div>
+            <button type="submit" class="btn-primary" style="width: 100%;">Login</button>
+            <p id="login-error"></p>
+        </form>
+    </div>
+
+    <div id="admin-dashboard">
+        <header>
+            <h1>Admin Dashboard</h1>
+            <button id="logout-btn" class="btn-danger">Logout</button>
+        </header>
+        <main class="dashboard-container">
+            <div class="panel" id="users-panel">
+                <h2>Users</h2>
+                <div class="panel-content" id="users-list"></div>
+            </div>
+            <div class="panel" id="convos-panel">
+                <h2>Conversations</h2>
+                <div class="panel-content" id="convos-list"></div>
+            </div>
+            <div class="panel" id="messages-panel">
+                <h2>Messages</h2>
+                <div class="panel-content" id="messages-list"></div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const ADMIN_API_URL = "http://localhost:5001";
+        let adminToken = sessionStorage.getItem('adminToken');
+        
+        const loginContainer = document.getElementById('login-container');
+        const loginForm = document.getElementById('login-form');
+        const loginError = document.getElementById('login-error');
+        const dashboard = document.getElementById('admin-dashboard');
+        const logoutBtn = document.getElementById('logout-btn');
+        
+        const usersList = document.getElementById('users-list');
+        const convosList = document.getElementById('convos-list');
+        const messagesList = document.getElementById('messages-list');
+        
+        let selectedUserId = null;
+        let selectedConvoId = null;
+
+        // --- AUTH ---
+        
+        loginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = e.target.username.value;
+            const password = e.target.password.value;
+            
+            try {
+                const response = await fetch(`${ADMIN_API_URL}/admin-login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    adminToken = data.token;
+                    sessionStorage.setItem('adminToken', adminToken);
+                    showDashboard();
+                } else {
+                    loginError.textContent = data.error;
+                    loginError.style.display = 'block';
+                }
+            } catch (err) {
+                loginError.textContent = 'Cannot connect to admin server.';
+                loginError.style.display = 'block';
+            }
+        });
+
+        logoutBtn.addEventListener('click', () => {
+            sessionStorage.removeItem('adminToken');
+            adminToken = null;
+            location.reload();
+        });
+
+        function showDashboard() {
+            loginContainer.style.display = 'none';
+            dashboard.style.display = 'flex';
+            loadUsers();
+        }
+
+        // --- API HELPERS ---
+        
+        async function apiFetch(endpoint, options = {}) {
+            const defaultOptions = {
+                headers: {
+                    'Authorization': `Bearer ${adminToken}`,
+                    'Content-Type': 'application/json'
+                }
+            };
+            
+            const response = await fetch(`${ADMIN_API_URL}${endpoint}`, { ...defaultOptions, ...options });
+            
+            if (response.status === 401) {
+                // Token is invalid, force logout
+                sessionStorage.removeItem('adminToken');
+                location.reload();
+            }
+            
+            if (!response.ok) {
+                const err = await response.json();
+                throw new Error(err.error || 'API Error');
+            }
+            
+            return response.json();
+        }
+
+        // --- DATA LOADING ---
+
+        async function loadUsers() {
+            try {
+                const data = await apiFetch('/admin/users');
+                usersList.innerHTML = '';
+                for (const user of data.users) {
+                    const el = document.createElement('div');
+                    el.className = 'list-item user-item';
+                    el.dataset.userId = user.user_id;
+                    if(user.user_id === selectedUserId) el.classList.add('active');
+                    
+                    const lastActive = user.last_active ? new Date(user.last_active).toLocaleString() : 'Never';
+                    
+                    el.innerHTML = `
+                        <strong>${user.email}</strong> (ID: ${user.user_id})
+                        <small>Conversations: ${user.convo_count}</small>
+                        <small>Last Active: ${lastActive}</small>
+                        <small>Pass Hash: <code title="${user.password_hash}">${user.password_hash.substring(0, 15)}...</code></small>
+                        <div class="actions">
+                            <button class="btn-warning btn-edit">Edit</button>
+                            <button class="btn-danger btn-delete">Delete</button>
+                        </div>
+                    `;
+                    
+                    el.addEventListener('click', (e) => {
+                        if (e.target.tagName !== 'BUTTON') {
+                            selectedUserId = user.user_id;
+                            setActiveItem(usersList, el);
+                            loadConversations(user.user_id);
+                        }
+                    });
+                    
+                    el.querySelector('.btn-edit').addEventListener('click', () => editUser(user));
+                    el.querySelector('.btn-delete').addEventListener('click', () => deleteUser(user));
+                    
+                    usersList.appendChild(el);
+                }
+            } catch (err) {
+                console.error(err);
+                usersList.innerHTML = `<p style="color:var(--accent-red);padding:1rem;">${err.message}</p>`;
+            }
+        }
+        
+        async function loadConversations(userId) {
+            convosList.innerHTML = '<p style="padding:1rem;">Loading...</p>';
+            messagesList.innerHTML = '';
+            selectedConvoId = null;
+            try {
+                const data = await apiFetch(`/admin/conversations?user_id=${userId}`);
+                convosList.innerHTML = '';
+                if(data.conversations.length === 0) {
+                     convosList.innerHTML = '<p style="padding:1rem;color:var(--text-secondary);">No conversations found.</p>';
+                }
+                for (const convo of data.conversations) {
+                    const el = document.createElement('div');
+                    el.className = 'list-item';
+                    el.dataset.convoId = convo.convo_id;
+                    
+                    el.innerHTML = `
+                        <strong>${convo.title}</strong>
+                        <small>ID: ${convo.convo_id}</small>
+                        <small>Created: ${new Date(convo.created_at).toLocaleString()}</small>
+                    `;
+                    
+                    el.addEventListener('click', () => {
+                        selectedConvoId = convo.convo_id;
+                        setActiveItem(convosList, el);
+                        loadMessages(convo.convo_id);
+                    });
+                    convosList.appendChild(el);
+                }
+            } catch (err) {
+                console.error(err);
+                convosList.innerHTML = `<p style="color:var(--accent-red);padding:1rem;">${err.message}</p>`;
+            }
+        }
+        
+        async function loadMessages(convoId) {
+            messagesList.innerHTML = '<p style="padding:1rem;">Loading...</p>';
+            try {
+                const data = await apiFetch(`/admin/messages?convo_id=${convoId}`);
+                messagesList.innerHTML = '';
+                if(data.messages.length === 0) {
+                     messagesList.innerHTML = '<p style="padding:1rem;color:var(--text-secondary);">No messages found.</p>';
+                }
+                for (const msg of data.messages) {
+                    const el = document.createElement('div');
+                    el.className = `message ${msg.role}`;
+                    el.innerHTML = `
+                        <div class="role">${msg.role}</div>
+                        <small>${new Date(msg.timestamp).toLocaleString()}</small>
+                        <pre>${escapeHTML(msg.content)}</pre>
+                    `;
+                    messagesList.appendChild(el);
+                }
+            } catch (err) {
+                console.error(err);
+                messagesList.innerHTML = `<p style="color:var(--accent-red);padding:1rem;">${err.message}</p>`;
+            }
+        }
+        
+        // --- DATA MUTATION ---
+        
+        async function editUser(user) {
+            const newEmail = prompt("Enter new email (leave blank to keep current):", user.email);
+            const newPassword = prompt("Enter new password (leave blank to keep current):");
+            
+            if (newEmail === null && newPassword === null) return; // User cancelled
+            
+            const payload = { user_id: user.user_id };
+            if (newEmail) payload.email = newEmail;
+            if (newPassword) payload.password = newPassword;
+            
+            try {
+                await apiFetch('/admin/update-user', {
+                    method: 'PUT',
+                    body: JSON.stringify(payload)
+                });
+                alert('User updated!');
+                loadUsers(); // Refresh user list
+            } catch (err) {
+                alert(`Error: ${err.message}`);
+            }
+        }
+        
+        async function deleteUser(user) {
+            if (!confirm(`Are you SURE you want to delete user ${user.email} (ID: ${user.user_id})?\n\nTHIS WILL DELETE ALL THEIR CONVERSATIONS AND MESSAGES AND CANNOT BE UNDONE.`)) {
+                return;
+            }
+            
+            try {
+                await apiFetch('/admin/delete-user', {
+                    method: 'DELETE',
+                    body: JSON.stringify({ user_id: user.user_id })
+                });
+                alert('User deleted!');
+                loadUsers(); // Refresh user list
+                convosList.innerHTML = '';
+                messagesList.innerHTML = '';
+            } catch (err) {
+                alert(`Error: ${err.message}`);
+            }
+        }
+
+        // --- UTILITIES ---
+        function setActiveItem(list, item) {
+            list.querySelectorAll('.list-item.active').forEach(el => el.classList.remove('active'));
+            item.classList.add('active');
+        }
+
+        function escapeHTML(str) {
+            return str.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+        
+        // --- INITIAL CHECK ---
+        if (adminToken) {
+            showDashboard();
+        }
+
+    </script>
+</body>
+</html>

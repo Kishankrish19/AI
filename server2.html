@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen2.5 Coder Assistant</title>
+    <!-- Load Poppins and Tailwind CSS -->
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Poppins', 'Inter', 'sans-serif'],
+                        dotum: ['Poppins', 'sans-serif'], 
+                    },
+                    colors: {
+                        'primary': '#4f46e5', // Indigo-600
+                        'primary-dark': '#3730a3', // Indigo-800
+                        'ollama-dark': '#111827', // Gray-900 (Header Background)
+                        'chat-ai': '#e0e7ff', // Indigo-100 (AI Message Background - Light)
+                        'chat-user': '#4f46e5', // Indigo-600 (User Message Background - Dark)
+                        'text-ai': '#1f2937', // Gray-800
+                        'text-user': '#ffffff', // White
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Base styles and custom scrollbar */
+        #chat-history::-webkit-scrollbar { width: 8px; }
+        #chat-history::-webkit-scrollbar-thumb { background-color: #4f46e5; border-radius: 4px; }
+        
+        .user-message {
+            background-color: theme('colors.chat-user');
+            color: theme('colors.text-user');
+            border-bottom-right-radius: 4px !important;
+        }
+        .ai-message {
+            background-color: theme('colors.chat-ai'); 
+            color: theme('colors.text-ai');
+            border-bottom-left-radius: 4px !important;
+        }
+        
+        .fade-in { animation: fadeIn 0.5s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #fff;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        /* Styling for code blocks in chat messages */
+        .ai-message pre code {
+            /* Override the default background colors for code within AI messages */
+            background-color: #1f2937 !important; /* Darker background for code */
+            color: #d1d5db !important; /* Light text for readability */
+            display: block;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body class="bg-slate-800 font-dotum flex items-center justify-center min-h-screen p-4">
+
+    <!-- Main View Container -->
+    <div id="app-container" class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col h-[90vh] transition duration-500 overflow-hidden">
+        
+        <!-- Views will be dynamically loaded here -->
+        <div id="view-container" class="flex-grow flex flex-col p-0">
+            <!-- Content will be injected by JavaScript -->
+        </div>
+
+    </div>
+
+    <script>
+        // --- CONFIGURATION ---
+        const BACKEND_HOST = 'http://localhost:5000';
+        const CHAT_ENDPOINT = `${BACKEND_HOST}/chat`;
+        const AUTH_ENDPOINT = `${BACKEND_HOST}/login`;
+        const SIGNUP_ENDPOINT = `${BACKEND_HOST}/signup`;
+        const HISTORY_ENDPOINT = `${BACKEND_HOST}/history`;
+        
+        // --- LOCAL STATE (Used only for tracking login/session) ---
+        let userToken = null;
+        let userEmail = null;
+        let currentView = 'login'; 
+        let isSending = false;
+
+        // --- UI ELEMENTS ---
+        const viewContainer = document.getElementById('view-container');
+        let chatHistory;
+        let userPromptInput;
+        let sendButton;
+        let userStatus;
+        let authTitle;
+        let authSubmitBtn;
+        let authError;
+
+        // --- UTILITIES ---
+
+        function getAuthElements() {
+            // Find elements inside the currently rendered view
+            authTitle = document.getElementById('auth-title');
+            authSubmitBtn = document.getElementById('auth-submit-btn');
+            authError = document.getElementById('auth-error');
+        }
+
+        function getChatElements() {
+            // Find elements inside the currently rendered view
+            chatHistory = document.getElementById('chat-history');
+            userPromptInput = document.getElementById('user-prompt');
+            sendButton = document.getElementById('send-button');
+            userStatus = document.getElementById('user-status');
+        }
+
+        function scrollToBottom() {
+            if (chatHistory) {
+                chatHistory.scrollTop = chatHistory.scrollHeight;
+            }
+        }
+        window.scrollToBottom = scrollToBottom;
+
+        function adjustHeight(el) {
+            el.style.height = 'auto';
+            el.style.height = el.scrollHeight + 'px';
+        }
+
+        function appendMessageToUI(role, content, isSystemMessage = false) {
+            const messageContainer = document.createElement('div');
+            messageContainer.className = `flex ${role === 'user' ? 'justify-end' : 'justify-start'} fade-in`;
+
+            const messageBubble = document.createElement('div');
+            messageBubble.className = `rounded-xl p-4 shadow-lg max-w-3xl font-medium text-base ${
+                role === 'user' 
+                    ? 'user-message rounded-tr-sm' 
+                    : 'ai-message rounded-tl-sm border border-indigo-200'
+            }`;
+
+            if (role === 'assistant' || isSystemMessage) {
+                const header = document.createElement('p');
+                header.className = 'font-bold text-primary-dark mb-1';
+                messageBubble.appendChild(header);
+            }
+            
+            // Set text content
+            const contentElement = document.createElement('div');
+            contentElement.className = 'message-content';
+
+            // Simple markdown/code block rendering for AI
+            if (role === 'assistant' || isSystemMessage) {
+                header.textContent = 'Coder AI';
+                contentElement.innerHTML = content.replace(/```(\w+)?\n([\s\S]*?)```/g, (match, lang, code) => {
+                    const language = lang ? `<span class="text-xs font-semibold uppercase text-indigo-400 block mb-1">${lang}</span>` : '';
+                    return `<pre class="bg-gray-800 p-3 rounded-lg my-2 overflow-x-auto text-sm shadow-xl text-gray-200"><code>${language}${code.trim()}</code></pre>`;
+                }).replace(/\*\*(.*?)\*\*/g, '<strong class="font-extrabold">$1</strong>');
+            } else {
+                contentElement.textContent = content;
+            }
+
+            messageBubble.appendChild(contentElement);
+            messageContainer.appendChild(messageBubble);
+            chatHistory.appendChild(messageContainer);
+            scrollToBottom();
+        }
+        window.appendMessageToUI = appendMessageToUI;
+
+        // --- AUTH & ROUTING ---
+
+        const loginViewHTML = `
+            <div class="p-8 flex-grow flex items-center justify-center bg-gray-50">
+                <div class="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-sm fade-in">
+                    <h2 id="auth-title" class="text-3xl font-extrabold text-primary-dark mb-7 text-center">Welcome Back</h2>
+                    <form id="auth-form" onsubmit="handleAuth(event)">
+                        <div class="mb-5">
+                            <label for="email" class="block text-sm font-semibold text-gray-700 mb-1">Email Address</label>
+                            <input type="email" id="email" required 
+                                class="mt-1 w-full p-4 border border-gray-300 rounded-xl bg-gray-50 focus:ring-primary focus:border-primary transition duration-150 shadow-inner">
+                        </div>
+                        <div class="mb-7">
+                            <label for="password" class="block text-sm font-semibold text-gray-700 mb-1">Password</label>
+                            <input type="password" id="password" required 
+                                class="mt-1 w-full p-4 border border-gray-300 rounded-xl bg-gray-50 focus:ring-primary focus:border-primary transition duration-150 shadow-inner">
+                        </div>
+                        <button type="submit" id="auth-submit-btn" 
+                            class="w-full bg-primary hover:bg-primary-dark text-white font-bold text-lg py-4 rounded-xl transition duration-300 shadow-xl hover:shadow-2xl transform hover:-translate-y-0.5">
+                            Log In
+                        </button>
+                        <div class="mt-6 text-center">
+                            <button type="button" onclick="toggleAuthMode()" class="text-sm font-semibold text-primary hover:text-primary-dark underline">
+                                Need an account? Switch to Sign Up
+                            </button>
+                        </div>
+                        <p id="auth-error" class="text-red-500 text-center font-medium mt-4 hidden"></p>
+                    </form>
+                </div>
+            </div>
+        `;
+
+        const chatViewHTML = `
+            <!-- Chat Header -->
+            <header class="p-4 bg-ollama-dark text-white shadow-xl flex justify-between items-center border-b-4 border-primary">
+                <div>
+                    <h1 class="text-2xl font-bold tracking-tight">Qwen2.5 Coder Assistant</h1>
+                    <p id="user-status" class="text-xs text-text-faint mt-1">Status: Logged in as...</p>
+                </div>
+                <button
+                    onclick="logout()"
+                    class="bg-red-600 hover:bg-red-700 text-white text-sm font-semibold py-2 px-4 rounded-lg transition duration-200 shadow-md"
+                >
+                    Logout
+                </button>
+            </header>
+
+            <!-- Chat History -->
+            <div id="chat-history" class="flex-grow p-6 overflow-y-auto space-y-4 bg-gray-50">
+                <!-- History will be loaded here -->
+            </div>
+
+            <!-- Input Area -->
+            <div class="p-4 border-t border-gray-200 bg-white flex space-x-3 shadow-inner">
+                <textarea
+                    id="user-prompt"
+                    placeholder="Ask me to write some code, explain a concept, or solve a problem..."
+                    rows="1"
+                    class="flex-grow p-3 border border-gray-300 rounded-xl resize-none focus:ring-primary focus:border-primary transition duration-150 shadow-md"
+                    oninput="adjustHeight(this)"
+                    onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendMessage(); }"
+                ></textarea>
+                <button
+                    id="send-button"
+                    onclick="sendMessage()"
+                    class="bg-primary hover:bg-primary-dark text-white font-semibold py-3 px-6 rounded-xl shadow-lg transition duration-200 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed transform hover:-translate-y-0.5"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                    </svg>
+                </button>
+            </div>
+        `;
+
+        function renderView(viewName) {
+            currentView = viewName;
+            viewContainer.innerHTML = '';
+            
+            if (viewName === 'login' || viewName === 'signup') {
+                viewContainer.innerHTML = loginViewHTML;
+                getAuthElements();
+                
+                // Set initial state for auth mode
+                if (viewName === 'signup') {
+                    toggleAuthMode(true);
+                } else {
+                    toggleAuthMode(false);
+                }
+            } else if (viewName === 'chat') {
+                viewContainer.innerHTML = chatViewHTML;
+                getChatElements();
+                loadChatHistory();
+            }
+        }
+        window.renderView = renderView;
+
+        function toggleAuthMode(toSignup) {
+            if (toSignup === undefined) {
+                // Toggle mode
+                currentView = currentView === 'login' ? 'signup' : 'login';
+            } else {
+                // Set specific mode
+                currentView = toSignup ? 'signup' : 'login';
+            }
+            
+            authTitle.textContent = currentView === 'login' ? 'Welcome Back' : 'Create Account';
+            authSubmitBtn.innerHTML = currentView === 'login' ? 'Log In' : 'Sign Up';
+            document.querySelector('button[onclick="toggleAuthMode()"]').innerHTML = 
+                currentView === 'login' ? 'Need an account? Switch to Sign Up' : 'Already have an account? Switch to Log In';
+            authError.textContent = '';
+            authError.classList.add('hidden');
+            authError.classList.remove('text-green-600');
+            authError.classList.add('text-red-500');
+        }
+        window.toggleAuthMode = toggleAuthMode;
+
+
+        async function handleAuth(event) {
+            event.preventDefault();
+            const email = document.getElementById('email').value.trim();
+            const password = document.getElementById('password').value.trim();
+
+            authSubmitBtn.disabled = true;
+            authSubmitBtn.innerHTML = '<div class="spinner mx-auto"></div>';
+            authError.classList.add('hidden');
+            
+            const endpoint = currentView === 'login' ? AUTH_ENDPOINT : SIGNUP_ENDPOINT;
+
+            try {
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, password })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Authentication failed.');
+                }
+                
+                if (currentView === 'signup') {
+                    // If signup successful, switch to login view
+                    authError.textContent = data.message;
+                    authError.classList.remove('hidden');
+                    authError.classList.remove('text-red-500');
+                    authError.classList.add('text-green-600');
+                    renderView('login');
+                    return;
+
+                } else if (currentView === 'login') {
+                    // If login successful, save token and go to chat
+                    userToken = data.token;
+                    userEmail = data.email;
+                    localStorage.setItem('user_token', userToken);
+                    localStorage.setItem('user_email', userEmail);
+                    renderView('chat');
+                }
+
+            } catch (error) {
+                authError.textContent = error.message;
+                authError.classList.remove('hidden');
+                authError.classList.remove('text-green-600');
+                authError.classList.add('text-red-500');
+            } finally {
+                authSubmitBtn.disabled = false;
+                authSubmitBtn.innerHTML = currentView === 'login' ? 'Log In' : 'Sign Up';
+            }
+        }
+        window.handleAuth = handleAuth;
+
+        window.logout = function() {
+            localStorage.removeItem('user_token');
+            localStorage.removeItem('user_email');
+            userToken = null;
+            userEmail = null;
+            renderView('login');
+        }
+        
+        // --- CHAT LOGIC ---
+
+        async function loadChatHistory() {
+            if (!userToken || !userStatus || !chatHistory) return; // Safety check for elements
+
+            userStatus.textContent = `User: ${userEmail}`;
+            chatHistory.innerHTML = '';
+            
+            // Show loading message
+            appendMessageToUI('assistant', 'Loading chat history...', true);
+
+            try {
+                const response = await fetch(`${HISTORY_ENDPOINT}?token=${userToken}`);
+                const data = await response.json();
+
+                chatHistory.innerHTML = ''; // Clear loading message
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Failed to fetch history.');
+                }
+
+                if (data.history.length === 0) {
+                    appendMessageToUI('assistant', 'Hello! This is your fresh chat session with **Qwen2.5 Coder Assistant**. What can I code or explain for you today? Remember, I have memory for the last 10 messages of this chat.', true);
+                } else {
+                    data.history.forEach(msg => {
+                        appendMessageToUI(msg.role, msg.content);
+                    });
+                }
+                
+            } catch (error) {
+                 chatHistory.innerHTML = '';
+                 appendMessageToUI('assistant', `Error loading history: ${error.message}. Please check if the Python server is running.`, true);
+            }
+        }
+
+        window.sendMessage = async function() {
+            if (isSending || !userToken || !userPromptInput) return;
+
+            const prompt = userPromptInput.value.trim();
+            if (!prompt) return;
+
+            // 1. Display User Message
+            appendMessageToUI('user', prompt);
+            
+            userPromptInput.value = '';
+            adjustHeight(userPromptInput);
+
+            // 2. Set UI to sending state
+            isSending = true;
+            sendButton.disabled = true;
+            sendButton.innerHTML = `<div class="spinner"></div>`;
+
+            // 3. Create a temporary 'thinking' indicator
+            const indicator = document.createElement('div');
+            indicator.id = 'typing-indicator';
+            indicator.className = 'flex justify-start fade-in';
+            indicator.innerHTML = `
+                <div class="ai-message rounded-xl p-4 shadow-md max-w-3xl flex items-center space-x-2 rounded-tl-sm border border-indigo-200">
+                    <span class="font-bold text-primary-dark">Coder AI</span>
+                    <span class="text-sm text-text-ai">is generating response...</span>
+                    <div class="w-2 h-2 bg-primary rounded-full animate-ping"></div>
+                </div>
+            `;
+            chatHistory.appendChild(indicator);
+            scrollToBottom();
+            
+            // 4. Send request to the Python backend
+            try {
+                const payload = {
+                    prompt: prompt,
+                    token: userToken
+                };
+
+                const response = await fetch(CHAT_ENDPOINT, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                const data = await response.json();
+                
+                // 5. Finalize UI and History
+                indicator.remove();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Response generation failed.');
+                }
+
+                // Append the final, full response from the server
+                appendMessageToUI('assistant', data.response); 
+                
+            } catch (error) {
+                console.error("Chat Error:", error);
+                
+                const existingIndicator = document.getElementById('typing-indicator');
+                if(existingIndicator) existingIndicator.remove();
+                
+                // Display error message
+                appendMessageToUI('assistant', `Error: ${error.message}. Please check if the **Python server is running on port 5000** and **Ollama is running** and that the **model is available**.`, true);
+                
+            } finally {
+                // 6. Reset UI state
+                isSending = false;
+                sendButton.disabled = false;
+                sendButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>`;
+            }
+        }
+
+        // --- INITIALIZATION ---
+        window.onload = function() {
+            const storedToken = localStorage.getItem('user_token');
+            const storedEmail = localStorage.getItem('user_email');
+            
+            if (storedToken && storedEmail) {
+                userToken = storedToken;
+                userEmail = storedEmail;
+                renderView('chat');
+            } else {
+                renderView('login');
+            }
+        }
+    </script>
+
+</body>
+</html>
